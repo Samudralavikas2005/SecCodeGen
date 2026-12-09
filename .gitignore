@@ -1,0 +1,15 @@
+# Virtual environment
+seccodegen_venv/
+venv/
+.venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local vector DB & temporary outputs
+kb/chroma_77cwe/
+results/
+*.log
+.DS_Store
