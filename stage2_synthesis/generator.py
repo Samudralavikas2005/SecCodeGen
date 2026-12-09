@@ -30,13 +30,18 @@ class LLMCodeGenerator:
         self.stream_to_terminal = stream_to_terminal
         self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
-    def _stream_completion(self, messages: List[Dict]) -> str:
-        # Prefill opening fence so stop=["</s>", "\n```"] triggers ONLY on the closing fence
+    def _stream_completion(
+        self,
+        messages: List[Dict],
+        temperature: float = 0.0,
+        stream_output: bool | None = None,
+    ) -> str:
+        should_stream = self.stream_to_terminal if stream_output is None else stream_output
         prefilled_messages = messages + [{"role": "assistant", "content": "```python\n"}]
         stream = self.client.chat.completions.create(
             model=self.model_name,
             messages=prefilled_messages,
-            temperature=0.0,
+            temperature=temperature,
             max_tokens=self.max_tokens,
             stop=["</s>", "\n```"],
             stream=True,
@@ -46,10 +51,10 @@ class LLMCodeGenerator:
             delta = chunk.choices[0].delta.content or ""
             if delta:
                 chunks.append(delta)
-                if self.stream_to_terminal:
+                if should_stream:
                     print(delta, end="", flush=True)
-        if self.stream_to_terminal:
-            print()  # trailing newline after generation completes
+        if should_stream:
+            print()
         return self._strip_fences("".join(chunks))
 
     def generate(self, cleaned_prompt: str, mitigations: List[Dict]) -> str:
@@ -65,7 +70,8 @@ class LLMCodeGenerator:
             [
                 {"role": "system", "content": self.SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
-            ]
+            ],
+            temperature=0.0,
         )
 
     def repair(
@@ -74,25 +80,41 @@ class LLMCodeGenerator:
         previous_code: str,
         feedback: List[str],
         mitigations: List[Dict],
+        temperature: float = 0.4,
     ) -> str:
         """Revises failed candidate code using structured static/dynamic failure feedback."""
         guardrail_block = self._format_mitigations(mitigations)
-        issues_block = "\n".join(f"- {item}" for item in feedback)
+        issues_block = "\n\n".join(f"- {item}" for item in feedback)
         user_prompt = (
-            f"Fix all security and functional issues in the Python code below while "
-            f"preserving the original specification.\n\n"
-            f"Original Specification:\n{cleaned_prompt}\n\n"
-            f"Current Defective Code:\n```python\n{previous_code}\n```\n\n"
-            f"Detected Failures to Resolve:\n{issues_block}\n\n"
+            f"The code below FAILED verification and MUST be modified. "
+            f"Do NOT return the same code unchanged.\n\n"
+            f"Verification Failures to Fix:\n{issues_block}\n\n"
             f"Mandatory Security Guardrails:\n{guardrail_block}\n\n"
-            f"Output ONLY the corrected Python code block."
+            f"Required Changes:\n"
+            f"1. Add explicit argument validation at the very top of the function (before any database, file, shell, or network call) using allowlist checks (e.g. regex `re.fullmatch` or type/format checks) that raise `ValueError` on invalid or unexpected input.\n"
+            f"2. Note that raising `ValueError` inside an `except` block does NOT validate inputs—you must actively check inputs upfront before executing queries or commands.\n"
+            f"3. Fix every failing line or exception reported in Verification Failures above.\n\n"
+            f"Original Specification:\n{cleaned_prompt}\n\n"
+            f"Previous Failing Code (Must Be Edited):\n```python\n{previous_code}\n```\n\n"
+            f"Output ONLY the modified Python code block."
         )
-        return self._stream_completion(
+        repaired = self._stream_completion(
             [
                 {"role": "system", "content": self.SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
-            ]
+            ],
+            temperature=temperature,
         )
+        if repaired.strip() == previous_code.strip():
+            repaired = self._stream_completion(
+                [
+                    {"role": "system", "content": self.SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.75,
+                stream_output=False,
+            )
+        return repaired
 
     @staticmethod
     def _format_mitigations(mitigations: List[Dict]) -> str:
