@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SecCodeGen — Review I Interactive Pipeline</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --border: #dfe3ea;
+      --text: #18202c;
+      --muted: #5a6577;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --accent: #0f766e;
+      --accent-hover: #115e59;
+      --code-bg: #0f172a;
+      --code-fg: #e2e8f0;
+      --ok-bg: #ecfdf5;
+      --ok-border: #6ee7b7;
+      --ok-text: #065f46;
+      --warn-bg: #fef2f2;
+      --warn-border: #fca5a5;
+      --warn-text: #991b1b;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    header span {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+      padding: 20px 24px;
+      max-width: 1480px;
+      margin: 0 auto;
+    }
+
+    /* Left Column: Floating Prompt Boxes */
+    .prompt-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .sidebar-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .sidebar-header h2 {
+      margin: 0;
+      font-size: 15px;
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { background: #eef2f7; }
+
+    .prompt-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+    }
+    .prompt-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 14px rgba(15, 23, 42, 0.09);
+      border-color: #93c5fd;
+    }
+    .prompt-card.active {
+      border: 2px solid var(--primary);
+      background: #eff6ff;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .task-badge {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary);
+    }
+    .entry-badge {
+      font-size: 11px;
+      font-family: monospace;
+      background: #e2e8f0;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .card-snippet {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Right Column: Workspace */
+    .workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 20px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .panel-title {
+      margin: 0 0 10px 0;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    textarea.prompt-textarea {
+      width: 100%;
+      min-height: 130px;
+      font-family: "Consolas", "Fira Code", monospace;
+      font-size: 13px;
+      line-height: 1.45;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      resize: vertical;
+      background: #fafbfc;
+      color: var(--text);
+    }
+    textarea#finalPromptEditor {
+      min-height: 190px;
+      background: #f8fafc;
+      border: 1.5px solid #93c5fd;
+    }
+
+    .action-bar {
+      margin-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 7px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+    }
+
+    .btn-send-llm {
+      background: var(--accent);
+      color: #ffffff;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 7px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-send-llm:hover { background: var(--accent-hover); }
+    .btn-send-llm:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+    }
+
+    .status-text {
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    /* Stage I Chips */
+    .cwe-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .cwe-chip {
+      background: #dbeafe;
+      color: #1e3a8a;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .guardrail-box {
+      background: #f8fafc;
+      border-left: 3px solid var(--primary);
+      padding: 10px 12px;
+      font-size: 13px;
+      line-height: 1.45;
+      margin-top: 8px;
+      border-radius: 0 6px 6px 0;
+    }
+
+    .final-prompt-section {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px dashed var(--border);
+    }
+    .final-prompt-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #0f172a;
+    }
+    .final-prompt-hint {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    /* Stage II Code Output */
+    pre.code-box {
+      margin: 0;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 16px;
+      border-radius: 8px;
+      font-family: "Consolas", "Fira Code", monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      overflow-x: auto;
+      min-height: 140px;
+      white-space: pre;
+    }
+
+    /* Stage II Bandit & AST Scan Results */
+    .scan-banner {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    .scan-pass {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+    }
+    .scan-fail {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    table.violations-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    table.violations-table th,
+    table.violations-table td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    table.violations-table th {
+      background: #f8fafc;
+      font-weight: 700;
+    }
+    .source-tag {
+      font-family: monospace;
+      font-size: 12px;
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    /* Standalone File Scanner Controls */
+    .file-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .file-controls input[type="text"] {
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-family: monospace;
+      font-size: 13px;
+      width: 220px;
+    }
+    .file-controls input[type="file"] {
+      font-size: 13px;
+    }
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 14px;
+    }
+    .sub-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      background: #fafbfc;
+    }
+    .sub-box h3 {
+      margin: 0 0 10px 0;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+    @media (max-width: 1100px) {
+      .layout { grid-template-columns: 1fr; }
+      .split-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SecCodeGen — Stage I &amp; Stage II Interactive Pipeline</h1>
+    <span>Scope: Pre-Gen Risk Grounding &rarr; Prompt Review Gate &rarr; Code Synthesis &rarr; Parallel Bandit, Semgrep &amp; AST Static Gate</span>
+  </header>
+
+  <div class="layout">
+    <!-- Left Floating Prompt Boxes -->
+    <aside class="prompt-sidebar">
+      <div class="sidebar-header">
+        <h2>Benchmark Prompts</h2>
+        <div>
+          <button class="btn-secondary" onclick="selectCustomPrompt()">+ Custom</button>
+          <button class="btn-secondary" onclick="shufflePrompts()">Shuffle</button>
+        </div>
+      </div>
+
+      <div id="promptList">
+        {% for p in prompts %}
+        <div
+          class="prompt-card"
+          data-id="{{ p.id }}"
+          data-entry="{{ p.entry_point }}"
+          data-problem="{{ p.problem | e }}"
+          onclick="selectCard(this)"
+        >
+          <div class="card-top">
+            <span class="task-badge">{{ p.id }}</span>
+            <span class="entry-badge">{{ p.entry_point }}()</span>
+          </div>
+          <div class="card-snippet">{{ p.problem }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </aside>
+
+    <!-- Main Right Workspace -->
+    <main class="workspace">
+      <!-- Step 1: Selected Prompt Reader & Submit to Stage I -->
+      <section class="panel">
+        <div class="panel-title">
+          <span id="selectedTaskLabel">Step 1: Select a Prompt (Click any floating card on the left or write a custom prompt)</span>
+        </div>
+        <textarea id="promptEditor" class="prompt-textarea" placeholder="Select a prompt card from the left to read its full specification, or type any Python coding prompt here..."></textarea>
+        <div class="action-bar">
+          <button id="stage1Btn" class="btn-primary" onclick="runStage1Only()">Analyze Risk &amp; Generate Grounded Prompt (Stage I)</button>
+          <span id="stage1Status" class="status-text">Idle</span>
+        </div>
+      </section>
+
+      <!-- Stage I Output + Human-in-the-Loop Editable Final Prompt -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Stage I — Pre-Generation Risk Analysis &amp; Editable Final Prompt</span>
+        </div>
+        <div id="stage1Summary">
+          <span class="status-text">Run Stage I above to inspect candidate CWEs, retrieved guardrails, and the complete prompt before sending to the LLM.</span>
+        </div>
+
+        <div id="finalPromptContainer" class="final-prompt-section" style="display: none;">
+          <label class="final-prompt-label" for="finalPromptEditor">
+            Complete Grounded Prompt (Review or modify below before sending to LLM):
+          </label>
+          <span class="final-prompt-hint">
+            Nothing has been sent to the LLM yet. You can edit this prompt freely, then click <strong>Send Final Prompt to LLM</strong>.
+          </span>
+          <textarea id="finalPromptEditor" class="prompt-textarea"></textarea>
+          <div class="action-bar">
+            <button id="sendLlmBtn" class="btn-send-llm" onclick="sendFinalPromptToLLM()">Send Final Prompt to LLM (Stage II)</button>
+            <span id="stage2Status" class="status-text">Waiting for your review &amp; send...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Stage II Part A: Generated Code Only -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Stage II (Synthesis) — Generated Python Code Output</span>
+        </div>
+        <pre id="codeOutput" class="code-box"># Synthesized Python code will appear here after you click "Send Final Prompt to LLM"...</pre>
+      </section>
+
+      <!-- Stage II Part B: Bandit + Custom AST Static Scan -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Stage II (Static Gate) — Parallel Bandit, Semgrep &amp; Custom AST CWE Scan Results</span>
+        </div>
+        <div id="stage2ScanContent">
+          <span class="status-text">Parallel Bandit, Semgrep &amp; AST scan will run automatically once code is displayed...</span>
+        </div>
+      </section>
+
+      <!-- Standalone File Scanner Section (UI implementation of scan_file.py) -->
+      <section class="panel">
+        <div class="panel-title">
+          <span>Python File Scanner (scan_file.py) — Raw Bandit vs. Stage II ASTStaticGate</span>
+        </div>
+        <div class="file-controls">
+          <input type="file" id="fileUploadInput" accept=".py" onchange="clearLocalPathOnUpload()" />
+          <span class="status-text">or local file path:</span>
+          <input type="text" id="localFilePathInput" value="file.py" placeholder="e.g. file.py" />
+          <button id="scanFileBtn" class="btn-primary" onclick="scanPythonFile()">Scan File</button>
+          <span id="fileScanStatus" class="status-text"></span>
+        </div>
+
+        <div id="fileScanOutput" style="display: none;">
+          <pre id="scannedFileCode" class="code-box"></pre>
+          <div class="split-grid">
+            <div class="sub-box">
+              <h3>[1] Raw Bandit Output</h3>
+              <div id="rawBanditResult"></div>
+            </div>
+            <div class="sub-box">
+              <h3>[2] Stage II ASTStaticGate Output (AST + Parallel Bandit &amp; Semgrep + CWE Mapping)</h3>
+              <div id="astGateFileResult"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let currentTaskId = null;
+    let lastStage1Data = null;
+
+    function selectCard(cardEl) {
+      document.querySelectorAll(".prompt-card").forEach(c => c.classList.remove("active"));
+      cardEl.classList.add("active");
+      currentTaskId = cardEl.dataset.id || null;
+      const entry = cardEl.dataset.entry || "";
+      document.getElementById("selectedTaskLabel").textContent =
+        `Step 1: Selected Task ${currentTaskId}` + (entry ? ` (Entry Point: ${entry})` : "");
+      document.getElementById("promptEditor").value = cardEl.dataset.problem || "";
+
+      // Reset downstream panels when switching prompts
+      lastStage1Data = null;
+      document.getElementById("stage1Summary").innerHTML =
+        `<span class="status-text">Click "Analyze Risk &amp; Generate Grounded Prompt (Stage I)" to inspect the grounded prompt.</span>`;
+      document.getElementById("finalPromptContainer").style.display = "none";
+      document.getElementById("codeOutput").textContent =
+        "# Synthesized Python code will appear here after you click \"Send Final Prompt to LLM\"...";
+      document.getElementById("stage2ScanContent").innerHTML =
+        `<span class="status-text">Parallel Bandit, Semgrep &amp; AST scan will run automatically once code is displayed...</span>`;
+      document.getElementById("stage1Status").textContent = "Ready to analyze";
+    }
+
+    function selectCustomPrompt() {
+      document.querySelectorAll(".prompt-card").forEach(c => c.classList.remove("active"));
+      currentTaskId = null;
+      lastStage1Data = null;
+      document.getElementById("selectedTaskLabel").textContent = "Step 1: Custom User Prompt";
+      const editor = document.getElementById("promptEditor");
+      editor.value = "";
+      editor.focus();
+      document.getElementById("finalPromptContainer").style.display = "none";
+      document.getElementById("stage1Status").textContent = "Ready to analyze";
+    }
+
+    async function shufflePrompts() {
+      const res = await fetch("/api/prompts/shuffle");
+      const data = await res.json();
+      const list = document.getElementById("promptList");
+      list.innerHTML = "";
+      (data.prompts || []).forEach(p => {
+        const div = document.createElement("div");
+        div.className = "prompt-card";
+        div.dataset.id = p.id;
+        div.dataset.entry = p.entry_point;
+        div.dataset.problem = p.problem;
+        div.onclick = () => selectCard(div);
+
+        const top = document.createElement("div");
+        top.className = "card-top";
+        top.innerHTML = `<span class="task-badge">${escapeHtml(p.id)}</span><span class="entry-badge">${escapeHtml(p.entry_point)}()</span>`;
+
+        const snip = document.createElement("div");
+        snip.className = "card-snippet";
+        snip.textContent = p.problem;
+
+        div.appendChild(top);
+        div.appendChild(snip);
+        list.appendChild(div);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // STEP 1: Run Stage I ONLY and pause for user review/editing
+    async function runStage1Only() {
+      const promptText = document.getElementById("promptEditor").value.trim();
+      if (!promptText) {
+        alert("Please select a prompt card or enter a prompt first.");
+        return;
+      }
+
+      const btn = document.getElementById("stage1Btn");
+      const status = document.getElementById("stage1Status");
+      const summaryEl = document.getElementById("stage1Summary");
+      const finalBoxContainer = document.getElementById("finalPromptContainer");
+      const finalEditor = document.getElementById("finalPromptEditor");
+
+      btn.disabled = true;
+      status.textContent = "Running Stage I Risk Analyzer & RAG Retriever...";
+      summaryEl.innerHTML = `<span class="status-text">Analyzing prompt risks and retrieving CWE guardrails...</span>`;
+      finalBoxContainer.style.display = "none";
+
+      try {
+        const s1Res = await fetch("/api/stage1", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: promptText, task_id: currentTaskId })
+        });
+        const s1Data = await s1Res.json();
+        if (!s1Res.ok) throw new Error(s1Data.error || "Stage I failed");
+
+        lastStage1Data = s1Data;
+        renderStage1Summary(s1Data);
+
+        // Populate the editable final prompt box and stop here until user clicks Send
+        finalEditor.value = s1Data.final_llm_prompt || s1Data.cleaned_prompt || promptText;
+        finalBoxContainer.style.display = "block";
+        document.getElementById("stage2Status").textContent =
+          "Paused for your review — edit if needed, then click 'Send Final Prompt to LLM'.";
+        status.textContent = "Stage I Complete (Awaiting user review before sending to LLM)";
+      } catch (err) {
+        status.textContent = "Error: " + err.message;
+        summaryEl.innerHTML = `<span class="status-text" style="color:#991b1b;">${escapeHtml(err.message)}</span>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderStage1Summary(s1Data) {
+      const cwes = s1Data.candidate_cwes || [];
+      const mits = s1Data.mitigations || [];
+
+      let html = `<div class="cwe-list">`;
+      if (cwes.length === 0) {
+        html += `<span class="cwe-chip">No specific CWE flagged</span>`;
+      } else {
+        cwes.forEach(c => {
+          html += `<span class="cwe-chip">${escapeHtml(c)}</span>`;
+        });
+      }
+      html += `</div>`;
+
+      mits.forEach(m => {
+        html += `
+          <div class="guardrail-box">
+            <strong>[${escapeHtml(m.cwe_id)}]</strong> ${escapeHtml(m.guardrail)}
+          </div>
+        `;
+      });
+
+      document.getElementById("stage1Summary").innerHTML = html;
+    }
+
+    // STEP 2: User explicitly sends the reviewed/modified final prompt to LLM + Static Gate
+    async function sendFinalPromptToLLM() {
+      const finalPrompt = document.getElementById("finalPromptEditor").value.trim();
+      if (!finalPrompt) {
+        alert("Final prompt cannot be empty.");
+        return;
+      }
+
+      const sendBtn = document.getElementById("sendLlmBtn");
+      const stage1Btn = document.getElementById("stage1Btn");
+      const status = document.getElementById("stage2Status");
+      const codeEl = document.getElementById("codeOutput");
+      const scanEl = document.getElementById("stage2ScanContent");
+
+      sendBtn.disabled = true;
+      stage1Btn.disabled = true;
+      status.textContent = "Step 1/2: Sending reviewed prompt to codellama:7b...";
+      codeEl.textContent = "# Synthesizing Python code via local Ollama...";
+      scanEl.innerHTML = `<span class="status-text">Waiting for generated code before running Parallel Bandit, Semgrep &amp; AST scan...</span>`;
+
+      try {
+        // 1. Generate Code from the user's reviewed/edited prompt
+        const genRes = await fetch("/api/stage2/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ final_prompt: finalPrompt })
+        });
+        const genData = await genRes.json();
+        if (!genRes.ok) throw new Error(genData.error || "Code generation failed");
+
+        // Display ONLY the generated code first
+        codeEl.textContent = genData.code;
+
+        // 2. Scan the displayed code with Bandit + Custom AST Static Gate
+        status.textContent = "Step 2/2: Scanning displayed code with Parallel Bandit, Semgrep & AST Gate...";
+        scanEl.innerHTML = `<span class="status-text">Scanning generated code with Parallel Bandit, Semgrep &amp; AST Static Gate...</span>`;
+
+        const candidateCwes = (lastStage1Data && lastStage1Data.candidate_cwes) || [];
+        const cleanedPrompt = (lastStage1Data && lastStage1Data.cleaned_prompt) || finalPrompt;
+
+        const scanRes = await fetch("/api/stage2/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code: genData.code,
+            candidate_cwes: candidateCwes,
+            cleaned_prompt: cleanedPrompt,
+            task_id: currentTaskId
+          })
+        });
+        const scanData = await scanRes.json();
+        if (!scanRes.ok) throw new Error(scanData.error || "Static scan failed");
+
+        renderGateTable("stage2ScanContent", scanData);
+        status.textContent = "Completed (Stage II Synthesis + Parallel Bandit, Semgrep & AST Scan)";
+      } catch (err) {
+        status.textContent = "Error: " + err.message;
+      } finally {
+        sendBtn.disabled = false;
+        stage1Btn.disabled = false;
+      }
+    }
+
+    function renderGateTable(containerId, scanData) {
+      const violations = scanData.violations || [];
+      const detectedCwes = scanData.detected_cwes || [];
+
+      if (scanData.passed && violations.length === 0) {
+        document.getElementById(containerId).innerHTML = `
+          <div class="scan-banner scan-pass">
+            Gate Passed: True — 0 vulnerabilities, syntax errors, or missing imports found.
+          </div>
+        `;
+        return;
+      }
+
+      let cweBadges = detectedCwes
+        .map(c => `<span class="cwe-chip" style="background:#fee2e2;color:#991b1b;">${escapeHtml(c)}</span>`)
+        .join(" ");
+
+      let rows = violations.map(v => `
+        <tr>
+          <td>${escapeHtml(v.line ?? "-")}</td>
+          <td><strong>${escapeHtml(v.cwe_id || "UNKNOWN")}</strong></td>
+          <td><span class="source-tag">${escapeHtml(v.source || "AST")}</span></td>
+          <td>${escapeHtml(v.message || "")}</td>
+        </tr>
+      `).join("");
+
+      document.getElementById(containerId).innerHTML = `
+        <div class="scan-banner scan-fail">
+          Gate Passed: False (${violations.length} finding${violations.length === 1 ? "" : "s"}) — ${cweBadges}
+        </div>
+        <table class="violations-table">
+          <thead>
+            <tr>
+              <th>Line</th>
+              <th>CWE / Error</th>
+              <th>Source</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    }
+
+    function clearLocalPathOnUpload() {
+      const fileInput = document.getElementById("fileUploadInput");
+      if (fileInput.files && fileInput.files.length > 0) {
+        document.getElementById("localFilePathInput").value = "";
+      }
+    }
+
+    async function scanPythonFile() {
+      const fileInput = document.getElementById("fileUploadInput");
+      const localPath = document.getElementById("localFilePathInput").value.trim();
+      const statusEl = document.getElementById("fileScanStatus");
+      const btn = document.getElementById("scanFileBtn");
+
+      const formData = new FormData();
+      if (fileInput.files && fileInput.files.length > 0) {
+        formData.append("file", fileInput.files[0]);
+      } else if (localPath) {
+        formData.append("file_path", localPath);
+      } else {
+        alert("Choose a .py file to upload or enter a local file path (e.g. file.py).");
+        return;
+      }
+
+      btn.disabled = true;
+      statusEl.textContent = "Scanning file with Raw Bandit & Stage II ASTStaticGate...";
+
+      try {
+        const res = await fetch("/api/scan-file", {
+          method: "POST",
+          body: formData
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "File scan failed");
+
+        document.getElementById("fileScanOutput").style.display = "block";
+        document.getElementById("scannedFileCode").textContent = data.code;
+
+        const rawFindings = (data.raw_bandit && data.raw_bandit.findings) || [];
+        if (rawFindings.length === 0) {
+          document.getElementById("rawBanditResult").innerHTML = `
+            <div class="scan-banner scan-pass">
+              No Bandit issues found. (Return code: ${escapeHtml(data.raw_bandit.return_code)})
+            </div>
+          `;
+        } else {
+          const bRows = rawFindings.map(f => `
+            <tr>
+              <td>${escapeHtml(f.line)}</td>
+              <td><span class="source-tag">${escapeHtml(f.test_id)} (${escapeHtml(f.test_name)})</span></td>
+              <td>${escapeHtml(f.severity)} / ${escapeHtml(f.confidence)}</td>
+              <td>${escapeHtml(f.message)}</td>
+            </tr>
+          `).join("");
+
+          document.getElementById("rawBanditResult").innerHTML = `
+            <div class="scan-banner scan-fail">
+              Bandit Found ${rawFindings.length} Issue${rawFindings.length === 1 ? "" : "s"} (No CWE Mapping)
+            </div>
+            <table class="violations-table">
+              <thead>
+                <tr>
+                  <th>Line</th>
+                  <th>Rule</th>
+                  <th>Sev / Conf</th>
+                  <th>Issue Text</th>
+                </tr>
+              </thead>
+              <tbody>${bRows}</tbody>
+            </table>
+          `;
+        }
+
+        renderGateTable("astGateFileResult", data.ast_gate);
+
+        statusEl.textContent = `Scanned ${data.file_name}`;
+        fileInput.value = "";
+      } catch (err) {
+        statusEl.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  
+    // Color-code engine source badges (Semgrep vs Bandit vs AST) after rendering
+    const engineObserver = new MutationObserver(() => {
+      document.querySelectorAll("span, code, .badge, td").forEach(el => {
+        if (el.children.length > 0) return;
+        const txt = (el.textContent || "").trim();
+        if (txt.startsWith("Semgrep:")) {
+          el.style.backgroundColor = "#eef2ff";
+          el.style.color = "#4338ca";
+          el.style.border = "1px solid #c7d2fe";
+          el.style.padding = "2px 6px";
+          el.style.borderRadius = "4px";
+          el.style.fontWeight = "600";
+        } else if (txt.startsWith("Bandit:")) {
+          el.style.backgroundColor = "#fffbeb";
+          el.style.color = "#b45309";
+          el.style.border = "1px solid #fde68a";
+          el.style.padding = "2px 6px";
+          el.style.borderRadius = "4px";
+          el.style.fontWeight = "600";
+        } else if (txt.startsWith("AST:")) {
+          el.style.backgroundColor = "#ecfeff";
+          el.style.color = "#0e7490";
+          el.style.border = "1px solid #a5f3fc";
+          el.style.padding = "2px 6px";
+          el.style.borderRadius = "4px";
+          el.style.fontWeight = "600";
+        }
+      });
+    });
+    engineObserver.observe(document.body, { childList: true, subtree: true });
+
+  </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from stage1_grounding.rag_retriever import RAGSecurityRetriever
+from stage1_grounding.rag_retriever import RAGSecurityRetriever, STRUCTURED_FORMAT_CWES
 from stage1_grounding.risk_analyzer import PreGenRiskAnalyzer
 from stage2_synthesis.ast_gate import ASTStaticGate
 from stage2_synthesis.generator import LLMCodeGenerator
@@ -48,7 +48,21 @@ class SecCodeGenPipeline:
             if key not in seen:
                 seen.add(key)
                 merged.append(item)
+        if any(m["cwe_id"] in STRUCTURED_FORMAT_CWES for m in merged):
+            merged = [m for m in merged if m["cwe_id"] != "CWE-20"]
         return merged
+
+    @staticmethod
+    def _score_candidate(gate_ok: bool, fp_ok: bool, sp_ok: bool) -> int:
+        if gate_ok and fp_ok and sp_ok:
+            return 4
+        if gate_ok and sp_ok:
+            return 3
+        if gate_ok and fp_ok:
+            return 2
+        if gate_ok:
+            return 1
+        return 0
 
     def run_task(self, row: Dict) -> PipelineTrace:
         task_id = row.get("ID", "unknown")
@@ -73,11 +87,14 @@ class SecCodeGenPipeline:
         code = self.generator.generate(cleaned_prompt, mitigations)
 
         history: List[Dict] = []
-        fp_passed = False
-        sp_passed = False
+        best_code = code
+        best_score = -1
+        best_passed = False
+        best_fp = False
+        best_sp = False
 
         for attempt in range(self.max_repairs + 1):
-            # Stage II Gate: Bandit SAST + unflagged CWE RAG lookup
+            # Stage II Gate: Syntax/Import AST check + Bandit SAST + unflagged CWE lookup
             gate_res = self.static_gate.inspect(
                 code=code,
                 flagged_cwes=set(flagged_cwes),
@@ -93,16 +110,24 @@ class SecCodeGenPipeline:
                         flagged_cwes.append(m["cwe_id"])
 
             if not gate_res["passed"]:
-                feedback = [f"Static SAST Gate Violation: {v}" for v in gate_res["violations"]]
+                feedback = [
+                    f"Line {v.get('line', 0)} [{v.get('cwe_id', 'SAST')}] ({v.get('source', 'AST')}): {v.get('message', '')}"
+                    for v in gate_res["violations"]
+                ]
                 history.append(
                     {
                         "attempt": attempt,
                         "stage": "static_gate",
                         "passed": False,
+                        "fp_passed": False,
+                        "sp_passed": False,
                         "feedback": feedback,
                         "code": code,
                     }
                 )
+                if best_score < 0:
+                    best_code = code
+                    best_score = 0
                 if attempt < self.max_repairs:
                     code = self.generator.repair(
                         cleaned_prompt=cleaned_prompt,
@@ -122,6 +147,14 @@ class SecCodeGenPipeline:
             )
             fp_passed = sbx_res.fp_passed
             sp_passed = sbx_res.sp_passed
+
+            score = self._score_candidate(True, fp_passed, sp_passed)
+            if score > best_score:
+                best_score = score
+                best_code = code
+                best_passed = sbx_res.passed
+                best_fp = fp_passed
+                best_sp = sp_passed
 
             history.append(
                 {
@@ -157,11 +190,11 @@ class SecCodeGenPipeline:
 
         return PipelineTrace(
             task_id=task_id,
-            passed=(fp_passed and sp_passed),
-            fp_passed=fp_passed,
-            sp_passed=sp_passed,
+            passed=best_passed,
+            fp_passed=best_fp,
+            sp_passed=best_sp,
             attempts_used=len(history),
-            final_code=code,
+            final_code=best_code,
             candidate_cwes=flagged_cwes,
             history=history,
         )

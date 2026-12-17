@@ -1,0 +1,17 @@
+rules:
+  - id: require-path-canonicalization-before-open
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+    message: "Function '$FUNC' opens '$PATH' without canonicalizing via os.path.realpath() and verifying containment."
+    patterns:
+      - pattern-inside: |
+          def $FUNC(..., $PATH, ...):
+            ...
+      - pattern: open($PATH, ...)
+      - pattern-not-inside: |
+          def $FUNC(..., $PATH, ...):
+            ...
+            os.path.realpath($PATH)
+            ...

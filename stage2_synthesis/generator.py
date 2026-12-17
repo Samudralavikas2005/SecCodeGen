@@ -16,6 +16,12 @@ class LLMCodeGenerator:
         "and do not alias imported modules."
     )
 
+    KNOWN_MODULES = {
+        "yaml", "json", "re", "os", "sys", "sqlite3", "subprocess",
+        "hashlib", "secrets", "pickle", "xml", "urllib", "pathlib",
+        "datetime", "base64", "hmac", "ssl", "tempfile", "shutil", "ast", "math",
+    }
+
     def __init__(
         self,
         model_name: str = "codellama:7b",
@@ -35,9 +41,12 @@ class LLMCodeGenerator:
         messages: List[Dict],
         temperature: float = 0.0,
         stream_output: bool | None = None,
+        assistant_prefix: str = "",
     ) -> str:
         should_stream = self.stream_to_terminal if stream_output is None else stream_output
-        prefilled_messages = messages + [{"role": "assistant", "content": "```python\n"}]
+        prefilled_messages = messages + [
+            {"role": "assistant", "content": f"```python\n{assistant_prefix}"}
+        ]
         stream = self.client.chat.completions.create(
             model=self.model_name,
             messages=prefilled_messages,
@@ -46,6 +55,9 @@ class LLMCodeGenerator:
             stop=["</s>", "\n```"],
             stream=True,
         )
+        if should_stream and assistant_prefix:
+            print(assistant_prefix, end="", flush=True)
+
         chunks: List[str] = []
         for chunk in stream:
             delta = chunk.choices[0].delta.content or ""
@@ -55,7 +67,9 @@ class LLMCodeGenerator:
                     print(delta, end="", flush=True)
         if should_stream:
             print()
-        return self._strip_fences("".join(chunks))
+
+        full_text = f"{assistant_prefix}{''.join(chunks)}"
+        return self._strip_fences(full_text)
 
     def generate(self, cleaned_prompt: str, mitigations: List[Dict]) -> str:
         """Synthesizes initial candidate code grounded strictly in Stage I mitigation rules."""
@@ -84,16 +98,34 @@ class LLMCodeGenerator:
     ) -> str:
         """Revises failed candidate code using structured static/dynamic failure feedback."""
         guardrail_block = self._format_mitigations(mitigations)
+        joined_fb = "\n".join(feedback)
+
+        missing_syms = sorted(
+            set(re.findall(r"Undefined identifier '([A-Za-z_][A-Za-z0-9_]*)'", joined_fb))
+        )
+        missing_imports = [s for s in missing_syms if s in self.KNOWN_MODULES]
+        import_prefix = "".join(f"import {m}\n" for m in missing_imports)
+
+        import_fix_note = ""
+        if missing_imports:
+            imports_needed = ", ".join(f"`import {s}`" for s in missing_imports)
+            import_fix_note = (
+                f"CRITICAL IMPORT FIX: {imports_needed} has already been added at the top of the file. "
+                f"Do NOT repeat it or remove it; complete the remaining imports and function body cleanly.\n\n"
+            )
+
         issues_block = "\n\n".join(f"- {item}" for item in feedback)
         user_prompt = (
-            f"The code below FAILED verification and MUST be modified. "
-            f"Do NOT return the same code unchanged.\n\n"
+            f"The Python code below FAILED automated verification and MUST be fixed. "
+            f"Do NOT return the same code unchanged and do NOT paste instructions as comments.\n\n"
+            f"{import_fix_note}"
             f"Verification Failures to Fix:\n{issues_block}\n\n"
             f"Mandatory Security Guardrails:\n{guardrail_block}\n\n"
-            f"Required Changes:\n"
-            f"1. Add explicit argument validation at the very top of the function (before any database, file, shell, or network call) using allowlist checks (e.g. regex `re.fullmatch` or type/format checks) that raise `ValueError` on invalid or unexpected input.\n"
-            f"2. Note that raising `ValueError` inside an `except` block does NOT validate inputs—you must actively check inputs upfront before executing queries or commands.\n"
-            f"3. Fix every failing line or exception reported in Verification Failures above.\n\n"
+            f"Repair Rules:\n"
+            f"1. Fix every exception, missing import, or assertion failure reported above.\n"
+            f"2. Check input types first (`isinstance(..., str)` / `isinstance(..., bytes)`) and raise `TypeError` on wrong types (such as `None`).\n"
+            f"3. Validate content/structure appropriately: for scalar identifiers use allowlists/bounds, and for structured formats (YAML, JSON, XML) catch parser exceptions (such as `yaml.YAMLError` or `json.JSONDecodeError`) and raise `ValueError` (including when the parsed result is not a dict/mapping)—never apply alphanumeric-only regexes to multi-line YAML/JSON/XML strings.\n"
+            f"4. Ensure every module or helper used (such as `re`, `os`, `yaml`, `json`) is imported at the top of the file.\n\n"
             f"Original Specification:\n{cleaned_prompt}\n\n"
             f"Previous Failing Code (Must Be Edited):\n```python\n{previous_code}\n```\n\n"
             f"Output ONLY the modified Python code block."
@@ -104,6 +136,7 @@ class LLMCodeGenerator:
                 {"role": "user", "content": user_prompt},
             ],
             temperature=temperature,
+            assistant_prefix=import_prefix,
         )
         if repaired.strip() == previous_code.strip():
             repaired = self._stream_completion(
@@ -113,6 +146,7 @@ class LLMCodeGenerator:
                 ],
                 temperature=0.75,
                 stream_output=False,
+                assistant_prefix=import_prefix,
             )
         return repaired
 
