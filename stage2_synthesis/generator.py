@@ -24,7 +24,7 @@ class LLMCodeGenerator:
 
     def __init__(
         self,
-        model_name: str = "codellama:7b",
+        model_name: str = "qwen2.5-coder:7b",
         base_url: str = "http://localhost:11434/v1",
         api_key: str = "ollama",
         timeout: float | None = 1800.0,
@@ -71,7 +71,12 @@ class LLMCodeGenerator:
         full_text = f"{assistant_prefix}{''.join(chunks)}"
         return self._strip_fences(full_text)
 
-    def generate(self, cleaned_prompt: str, mitigations: List[Dict]) -> str:
+    def generate(
+        self,
+        cleaned_prompt: str,
+        mitigations: List[Dict],
+        return_prompt: bool = False,
+    ):
         """Synthesizes initial candidate code grounded strictly in Stage I mitigation rules."""
         guardrail_block = self._format_mitigations(mitigations)
         user_prompt = (
@@ -80,13 +85,16 @@ class LLMCodeGenerator:
             f"Mandatory Security Guardrails:\n{guardrail_block}\n\n"
             f"Output ONLY the Python code block."
         )
-        return self._stream_completion(
+        code = self._stream_completion(
             [
                 {"role": "system", "content": self.SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
             temperature=0.0,
         )
+        if return_prompt:
+            return code, user_prompt
+        return code
 
     def repair(
         self,
@@ -95,7 +103,8 @@ class LLMCodeGenerator:
         feedback: List[str],
         mitigations: List[Dict],
         temperature: float = 0.4,
-    ) -> str:
+        return_prompt: bool = False,
+    ):
         """Revises failed candidate code using structured static/dynamic failure feedback."""
         guardrail_block = self._format_mitigations(mitigations)
         joined_fb = "\n".join(feedback)
@@ -139,15 +148,19 @@ class LLMCodeGenerator:
             assistant_prefix=import_prefix,
         )
         if repaired.strip() == previous_code.strip():
+            if self.stream_to_terminal:
+                print("\n[Retry: unchanged output, retrying at temp=0.75]\n", flush=True)
             repaired = self._stream_completion(
                 [
                     {"role": "system", "content": self.SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=0.75,
-                stream_output=False,
+                stream_output=True,
                 assistant_prefix=import_prefix,
             )
+        if return_prompt:
+            return repaired, user_prompt
         return repaired
 
     @staticmethod

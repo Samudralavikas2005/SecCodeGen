@@ -13,3 +13,23 @@ kb/chroma_77cwe/
 results/
 *.log
 .DS_Store
+
+# Local evaluation, audit, and scratch files
+evaluate_stage1_rag.py
+ragas_eval_dataset.jsonl
+audit_full_stage1_kb.py
+file.py
+ragas_eval_dataset_sec_refs.jsonl
+run_ragas_gemini.py
+build_ragas_sec_refs.py
+full_stage1_audit.csv
+ragas_stage1_scores.csv
+scan_file.py
+full_stage1_summary.json
+ragas_stage1_sec_refs_scores.csv
+score_stage1_openai.py
+evaluate.py
+evaluate_rag.py
+kb_dump.json
+repair_precision.py
+stage1_eval_inputs.json

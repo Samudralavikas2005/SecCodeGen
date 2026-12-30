@@ -158,6 +158,8 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
     }
 
     textarea.prompt-textarea {
@@ -269,6 +271,85 @@
       margin-bottom: 8px;
     }
 
+    /* L1 / L2 / L3 Loop Tabs */
+    .level-tabs {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .level-btn {
+      padding: 6px 16px;
+      border-radius: 6px;
+      border: 1.5px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .level-btn:hover:not(:disabled) {
+      background: #eef2f7;
+      border-color: #93c5fd;
+    }
+    .level-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .level-btn.active {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+    .level-btn.passed {
+      border-color: var(--ok-border);
+    }
+    .level-btn.passed.active {
+      background: #059669;
+      border-color: #059669;
+      color: #ffffff;
+    }
+    .level-btn.failed {
+      border-color: var(--warn-border);
+    }
+    .level-btn.failed.active {
+      background: #dc2626;
+      border-color: #dc2626;
+      color: #ffffff;
+    }
+
+    /* Per-level Prompt Sent Box */
+    .level-prompt-box {
+      margin-bottom: 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      padding: 8px 12px;
+    }
+    .level-prompt-box summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      color: #0f172a;
+      user-select: none;
+    }
+    .level-prompt-pre {
+      margin: 8px 0 2px 0;
+      padding: 10px 12px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: "Consolas", "Fira Code", monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 260px;
+      overflow-y: auto;
+      color: var(--text);
+    }
+
     /* Stage II Code Output */
     pre.code-box {
       margin: 0;
@@ -371,7 +452,7 @@
 <body>
   <header>
     <h1>SecCodeGen — Stage I &amp; Stage II Interactive Pipeline</h1>
-    <span>Scope: Pre-Gen Risk Grounding &rarr; Prompt Review Gate &rarr; Code Synthesis &rarr; Parallel Bandit, Semgrep &amp; AST Static Gate</span>
+    <span>Scope: Pre-Gen Risk Grounding &rarr; Prompt Review Gate &rarr; Code Synthesis &rarr; Static Analysis &amp; L1–L3 Fix Loop</span>
   </header>
 
   <div class="layout">
@@ -442,18 +523,36 @@
         </div>
       </section>
 
-      <!-- Stage II Part A: Generated Code Only -->
+      <!-- Stage II Part A: Generated Code with L1, L2, L3 Tabs + Per-Level Prompt -->
       <section class="panel">
         <div class="panel-title">
-          <span>Stage II (Synthesis) — Generated Python Code Output</span>
+          <span>Stage II (Synthesis) — Prompt &amp; Generated Python Code Output</span>
+          <span id="activeLevelLabel" class="status-text"></span>
         </div>
+
+        <div class="level-tabs">
+          <button id="btnL1" class="level-btn active" onclick="switchLevel(1)" disabled>L1</button>
+          <button id="btnL2" class="level-btn" onclick="switchLevel(2)" disabled>L2</button>
+          <button id="btnL3" class="level-btn" onclick="switchLevel(3)" disabled>L3</button>
+          <span id="loopSummary" class="status-text" style="margin-left: 8px;"></span>
+        </div>
+
+        <!-- Per-level Prompt Sent to LLM (updates when switching L1 / L2 / L3) -->
+        <div id="activePromptContainer" style="display: none;">
+          <details class="level-prompt-box" open>
+            <summary id="activePromptSummary">Prompt Sent to LLM (L1)</summary>
+            <pre id="activePromptText" class="level-prompt-pre"></pre>
+          </details>
+        </div>
+
         <pre id="codeOutput" class="code-box"># Synthesized Python code will appear here after you click "Send Final Prompt to LLM"...</pre>
       </section>
 
-      <!-- Stage II Part B: Bandit + Custom AST Static Scan -->
+      <!-- Stage II Part B: Dedicated Static Scan Panel per Level (L1, L2, L3) -->
       <section class="panel">
         <div class="panel-title">
           <span>Stage II (Static Gate) — Parallel Bandit, Semgrep &amp; Custom AST CWE Scan Results</span>
+          <span id="activeScanLabel" class="status-text"></span>
         </div>
         <div id="stage2ScanContent">
           <span class="status-text">Parallel Bandit, Semgrep &amp; AST scan will run automatically once code is displayed...</span>
@@ -493,6 +592,64 @@
   <script>
     let currentTaskId = null;
     let lastStage1Data = null;
+    let fixIterations = {}; // { 1: {...}, 2: {...}, 3: {...} }
+
+    function resetLevelTabs() {
+      fixIterations = {};
+      [1, 2, 3].forEach(lvl => {
+        const btn = document.getElementById(`btnL${lvl}`);
+        btn.disabled = true;
+        btn.classList.remove("active", "passed", "failed");
+        btn.textContent = `L${lvl}`;
+      });
+      document.getElementById("btnL1").classList.add("active");
+      document.getElementById("activeLevelLabel").textContent = "";
+      document.getElementById("activeScanLabel").textContent = "";
+      document.getElementById("loopSummary").textContent = "";
+      document.getElementById("activePromptContainer").style.display = "none";
+      document.getElementById("activePromptText").textContent = "";
+    }
+
+    function ensureScanPanels() {
+      const container = document.getElementById("stage2ScanContent");
+      if (!document.getElementById("scanPanelL1")) {
+        container.innerHTML = `
+          <div id="scanPanelL1"></div>
+          <div id="scanPanelL2" style="display: none;"></div>
+          <div id="scanPanelL3" style="display: none;"></div>
+        `;
+      }
+    }
+
+    function switchLevel(level) {
+      const iter = fixIterations[level];
+      if (!iter) return;
+
+      [1, 2, 3].forEach(lvl => {
+        document.getElementById(`btnL${lvl}`).classList.toggle("active", lvl === level);
+        const panel = document.getElementById(`scanPanelL${lvl}`);
+        if (panel) {
+          panel.style.display = (lvl === level) ? "block" : "none";
+        }
+      });
+
+      const promptContainer = document.getElementById("activePromptContainer");
+      const promptSummary = document.getElementById("activePromptSummary");
+      const promptText = document.getElementById("activePromptText");
+
+      if (iter.prompt_sent) {
+        promptSummary.textContent = `Prompt Sent to LLM (L${level})`;
+        promptText.textContent = iter.prompt_sent;
+        promptContainer.style.display = "block";
+      } else {
+        promptContainer.style.display = "none";
+      }
+
+      const statusStr = iter.passed ? "PASSED" : `${(iter.violations || []).length} weakness(es)`;
+      document.getElementById("codeOutput").textContent = iter.code || "";
+      document.getElementById("activeLevelLabel").textContent = `Viewing L${level} — ${statusStr}`;
+      document.getElementById("activeScanLabel").textContent = `Showing L${level} static analysis results`;
+    }
 
     function selectCard(cardEl) {
       document.querySelectorAll(".prompt-card").forEach(c => c.classList.remove("active"));
@@ -503,8 +660,8 @@
         `Step 1: Selected Task ${currentTaskId}` + (entry ? ` (Entry Point: ${entry})` : "");
       document.getElementById("promptEditor").value = cardEl.dataset.problem || "";
 
-      // Reset downstream panels when switching prompts
       lastStage1Data = null;
+      resetLevelTabs();
       document.getElementById("stage1Summary").innerHTML =
         `<span class="status-text">Click "Analyze Risk &amp; Generate Grounded Prompt (Stage I)" to inspect the grounded prompt.</span>`;
       document.getElementById("finalPromptContainer").style.display = "none";
@@ -519,11 +676,14 @@
       document.querySelectorAll(".prompt-card").forEach(c => c.classList.remove("active"));
       currentTaskId = null;
       lastStage1Data = null;
+      resetLevelTabs();
       document.getElementById("selectedTaskLabel").textContent = "Step 1: Custom User Prompt";
       const editor = document.getElementById("promptEditor");
       editor.value = "";
       editor.focus();
       document.getElementById("finalPromptContainer").style.display = "none";
+      document.getElementById("stage2ScanContent").innerHTML =
+        `<span class="status-text">Parallel Bandit, Semgrep &amp; AST scan will run automatically once code is displayed...</span>`;
       document.getElementById("stage1Status").textContent = "Ready to analyze";
     }
 
@@ -593,7 +753,6 @@
         lastStage1Data = s1Data;
         renderStage1Summary(s1Data);
 
-        // Populate the editable final prompt box and stop here until user clicks Send
         finalEditor.value = s1Data.final_llm_prompt || s1Data.cleaned_prompt || promptText;
         finalBoxContainer.style.display = "block";
         document.getElementById("stage2Status").textContent =
@@ -632,7 +791,7 @@
       document.getElementById("stage1Summary").innerHTML = html;
     }
 
-    // STEP 2: User explicitly sends the reviewed/modified final prompt to LLM + Static Gate
+    // STEP 2: Sequential L1 -> scan & display -> L2 (only if weak) -> scan & display -> L3 (only if weak)
     async function sendFinalPromptToLLM() {
       const finalPrompt = document.getElementById("finalPromptEditor").value.trim();
       if (!finalPrompt) {
@@ -644,49 +803,133 @@
       const stage1Btn = document.getElementById("stage1Btn");
       const status = document.getElementById("stage2Status");
       const codeEl = document.getElementById("codeOutput");
-      const scanEl = document.getElementById("stage2ScanContent");
+
+      resetLevelTabs();
+      ensureScanPanels();
+      [1, 2, 3].forEach(lvl => {
+        const panel = document.getElementById(`scanPanelL${lvl}`);
+        panel.innerHTML = "";
+        panel.style.display = "none";
+      });
 
       sendBtn.disabled = true;
       stage1Btn.disabled = true;
-      status.textContent = "Step 1/2: Sending reviewed prompt to codellama:7b...";
-      codeEl.textContent = "# Synthesizing Python code via local Ollama...";
-      scanEl.innerHTML = `<span class="status-text">Waiting for generated code before running Parallel Bandit, Semgrep &amp; AST scan...</span>`;
+
+      let candidateCwes = [...((lastStage1Data && lastStage1Data.candidate_cwes) || [])];
+      let mitigations = [...((lastStage1Data && lastStage1Data.mitigations) || [])];
+      const cleanedPrompt = (lastStage1Data && lastStage1Data.cleaned_prompt) || finalPrompt;
 
       try {
-        // 1. Generate Code from the user's reviewed/edited prompt
-        const genRes = await fetch("/api/stage2/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ final_prompt: finalPrompt })
-        });
-        const genData = await genRes.json();
-        if (!genRes.ok) throw new Error(genData.error || "Code generation failed");
+        let currentCode = "";
+        let currentPromptSent = "";
+        let lastLevel = 1;
+        let finalPassed = false;
 
-        // Display ONLY the generated code first
-        codeEl.textContent = genData.code;
+        for (let level = 1; level <= 3; level++) {
+          const btn = document.getElementById(`btnL${level}`);
 
-        // 2. Scan the displayed code with Bandit + Custom AST Static Gate
-        status.textContent = "Step 2/2: Scanning displayed code with Parallel Bandit, Semgrep & AST Gate...";
-        scanEl.innerHTML = `<span class="status-text">Scanning generated code with Parallel Bandit, Semgrep &amp; AST Static Gate...</span>`;
+          if (level === 1) {
+            status.textContent = "Step 1: Generating initial code (L1) via local Ollama...";
+            codeEl.textContent = "# Synthesizing initial Python code (L1)...";
 
-        const candidateCwes = (lastStage1Data && lastStage1Data.candidate_cwes) || [];
-        const cleanedPrompt = (lastStage1Data && lastStage1Data.cleaned_prompt) || finalPrompt;
+            const genRes = await fetch("/api/stage2/generate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ final_prompt: finalPrompt })
+            });
+            const genData = await genRes.json();
+            if (!genRes.ok) throw new Error(genData.error || "L1 code generation failed");
+            currentCode = genData.code;
+            currentPromptSent = genData.prompt_sent || finalPrompt;
+          } else {
+            const prevIter = fixIterations[level - 1];
+            status.textContent = `Generating L${level} fix from L${level - 1} findings...`;
+            document.getElementById("loopSummary").textContent =
+              `L${level - 1} scan displayed — generating L${level} fix...`;
 
-        const scanRes = await fetch("/api/stage2/scan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            code: genData.code,
-            candidate_cwes: candidateCwes,
-            cleaned_prompt: cleanedPrompt,
-            task_id: currentTaskId
-          })
-        });
-        const scanData = await scanRes.json();
-        if (!scanRes.ok) throw new Error(scanData.error || "Static scan failed");
+            const fixRes = await fetch("/api/stage2/fix-once", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                code: prevIter.code,
+                violations: prevIter.violations,
+                candidate_cwes: candidateCwes,
+                mitigations: mitigations,
+                cleaned_prompt: cleanedPrompt,
+                task_id: currentTaskId
+              })
+            });
+            const fixData = await fixRes.json();
+            if (!fixRes.ok) throw new Error(fixData.error || `L${level} fix generation failed`);
 
-        renderGateTable("stage2ScanContent", scanData);
-        status.textContent = "Completed (Stage II Synthesis + Parallel Bandit, Semgrep & AST Scan)";
+            currentCode = fixData.code;
+            currentPromptSent = fixData.prompt_sent || "";
+            mitigations = fixData.mitigations || mitigations;
+            candidateCwes = fixData.candidate_cwes || candidateCwes;
+          }
+
+          btn.disabled = false;
+          fixIterations[level] = {
+            level: level,
+            code: currentCode,
+            prompt_sent: currentPromptSent,
+            passed: false,
+            violations: [],
+            detected_cwes: []
+          };
+          lastLevel = level;
+          switchLevel(level);
+
+          // Scan this level immediately (~3-5s) and display results
+          status.textContent = `Scanning L${level} with Parallel Bandit, Semgrep & AST Gate...`;
+          document.getElementById(`scanPanelL${level}`).innerHTML =
+            `<span class="status-text">Scanning L${level} with Parallel Bandit, Semgrep &amp; AST Static Gate...</span>`;
+
+          const scanRes = await fetch("/api/stage2/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              code: currentCode,
+              candidate_cwes: candidateCwes,
+              cleaned_prompt: cleanedPrompt,
+              task_id: currentTaskId
+            })
+          });
+          const scanData = await scanRes.json();
+          if (!scanRes.ok) throw new Error(scanData.error || `L${level} static scan failed`);
+
+          const noWeaknesses = Boolean(scanData.passed) && (scanData.violations || []).length === 0;
+
+          fixIterations[level] = {
+            level: level,
+            code: currentCode,
+            prompt_sent: currentPromptSent,
+            passed: noWeaknesses,
+            violations: scanData.violations || [],
+            detected_cwes: scanData.detected_cwes || []
+          };
+
+          btn.classList.remove("passed", "failed");
+          btn.classList.add(noWeaknesses ? "passed" : "failed");
+          btn.textContent = `L${level} ${noWeaknesses ? "✓" : "✗"}`;
+
+          renderGateTable(`scanPanelL${level}`, fixIterations[level]);
+          switchLevel(level);
+
+          // Let the browser paint the scan results BEFORE starting any next fix call
+          await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 50)));
+
+          if (noWeaknesses) {
+            finalPassed = true;
+            break;
+          }
+        }
+
+        const summaryText = finalPassed
+          ? `Passed at L${lastLevel} (${lastLevel} level${lastLevel === 1 ? "" : "s"} used)`
+          : `Weaknesses remain after L${lastLevel} (max 3 levels reached)`;
+        document.getElementById("loopSummary").textContent = summaryText;
+        status.textContent = `Completed — ${summaryText}`;
       } catch (err) {
         status.textContent = "Error: " + err.message;
       } finally {
@@ -821,7 +1064,7 @@
         btn.disabled = false;
       }
     }
-  
+
     // Color-code engine source badges (Semgrep vs Bandit vs AST) after rendering
     const engineObserver = new MutationObserver(() => {
       document.querySelectorAll("span, code, .badge, td").forEach(el => {
@@ -852,7 +1095,6 @@
       });
     });
     engineObserver.observe(document.body, { childList: true, subtree: true });
-
   </script>
 </body>
 </html>

@@ -179,13 +179,12 @@ def run_stage2_generate():
     if not final_prompt:
         return jsonify({"error": "Final prompt cannot be empty."}), 400
 
-    # Pass empty mitigations here because the user-edited final_prompt already contains
-    # the exact instructions/guardrails the user approved to send to the LLM.
-    generated_code = code_generator.generate(
+    generated_code, prompt_sent = code_generator.generate(
         cleaned_prompt=final_prompt,
         mitigations=[],
+        return_prompt=True,
     )
-    return jsonify({"code": generated_code})
+    return jsonify({"code": generated_code, "prompt_sent": prompt_sent})
 
 
 @app.route("/api/stage2/scan", methods=["POST"])
@@ -215,6 +214,59 @@ def run_stage2_scan():
             "passed": gate_result.get("passed", False),
             "violations": violations,
             "detected_cwes": detected_cwes,
+        }
+    )
+
+
+@app.route("/api/stage2/fix-once", methods=["POST"])
+def run_stage2_fix_once():
+    """Runs exactly ONE repair step (L1->L2 or L2->L3) using the previous code and scan findings."""
+    data = request.get_json(force=True)
+    previous_code = data.get("code") or ""
+    cleaned_prompt = (data.get("cleaned_prompt") or "").strip()
+    candidate_cwes = set(data.get("candidate_cwes") or [])
+    mitigations = list(data.get("mitigations") or [])
+    violations = list(data.get("violations") or [])
+    task_id = (data.get("task_id") or "").strip() or None
+
+    if not previous_code.strip():
+        return jsonify({"error": "No previous code provided to fix."}), 400
+
+    detected_cwes = {v.get("cwe_id") for v in violations if v.get("cwe_id")}
+    all_cwes = list(candidate_cwes | detected_cwes)
+    if all_cwes:
+        existing_cwes = {m.get("cwe_id") for m in mitigations}
+        missing_cwes = [c for c in all_cwes if c not in existing_cwes]
+        if missing_cwes or not mitigations:
+            rag_out = rag_retriever.retrieve(
+                cleaned_prompt=cleaned_prompt,
+                candidate_cwes=missing_cwes if mitigations else all_cwes,
+                exclude_task_id=task_id,
+            )
+            for m in rag_out.get("mitigations", []):
+                if m.get("cwe_id") not in existing_cwes:
+                    mitigations.append(m)
+                    existing_cwes.add(m.get("cwe_id"))
+
+    feedback = [
+        f"[{v.get('source', 'SAST')}] Line {v.get('line', 0)} ({v.get('cwe_id', 'UNKNOWN')}): {v.get('message', '')}"
+        for v in violations
+    ]
+
+    fixed_code, prompt_sent = code_generator.repair(
+        cleaned_prompt=cleaned_prompt,
+        previous_code=previous_code,
+        feedback=feedback,
+        mitigations=mitigations,
+        return_prompt=True,
+    )
+
+    return jsonify(
+        {
+            "code": fixed_code,
+            "prompt_sent": prompt_sent,
+            "mitigations": mitigations,
+            "candidate_cwes": all_cwes,
         }
     )
 
